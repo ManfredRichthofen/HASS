@@ -1,6 +1,10 @@
 import { ListMusic } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { cn } from '#/lib/cn'
+import { orderArtCandidates } from '#/lib/musicAssistant'
+
+/** How long a source gets to load before the next candidate is tried. */
+const ART_LOAD_TIMEOUT_MS = 5_000
 
 export function uniqueArtCandidates(...candidates: Array<string | null | undefined>) {
   const seen = new Set<string>()
@@ -31,23 +35,38 @@ export function MediaArt({
   /** Replaces the default icon when nothing loads. */
   fallback?: ReactNode
 }) {
-  const candidatesKey = (sources ? uniqueArtCandidates(...sources) : uniqueArtCandidates(src)).join(
-    '\n',
-  )
+  const candidatesKey = orderArtCandidates(
+    sources ? uniqueArtCandidates(...sources) : uniqueArtCandidates(src),
+  ).join('\n')
   const candidates = useMemo(
     () => (candidatesKey ? candidatesKey.split('\n') : []),
     [candidatesKey],
   )
-  const [failed, setFailed] = useState<Set<string>>(() => new Set())
+  // Failures belong to one set of candidates, so a new track starts clean on the same
+  // render instead of skipping sources that only failed for the last one.
+  const [failures, setFailures] = useState(() => ({ key: candidatesKey, urls: new Set<string>() }))
+  const failed = failures.key === candidatesKey ? failures.urls : null
+  const markFailed = (url: string) =>
+    setFailures((prev) => ({
+      key: candidatesKey,
+      urls: new Set(prev.key === candidatesKey ? prev.urls : []).add(url),
+    }))
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
-  const activeSrc = candidates.find((candidate) => !failed.has(candidate)) ?? null
+  const activeSrc = candidates.find((candidate) => !failed?.has(candidate)) ?? null
   const activeLoaded = activeSrc !== null && loadedSrc === activeSrc
   // Keep the last image on screen until the new one has loaded, then fade over it.
   const previousSrc = activeSrc && !activeLoaded ? loadedSrc : null
+  const hasFallbackSource =
+    activeSrc !== null && candidates.indexOf(activeSrc) < candidates.length - 1
 
+  // A source that neither loads nor errors (a LAN server seen from away) would hold the
+  // artwork blank until the browser gives up. Move on to the next one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: markFailed is recreated every render
   useEffect(() => {
-    setFailed(new Set())
-  }, [candidatesKey])
+    if (!activeSrc || activeLoaded || !hasFallbackSource) return
+    const id = window.setTimeout(() => markFailed(activeSrc), ART_LOAD_TIMEOUT_MS)
+    return () => window.clearTimeout(id)
+  }, [activeSrc, activeLoaded, hasFallbackSource])
 
   return (
     <div
@@ -84,9 +103,7 @@ export function MediaArt({
           decoding="async"
           referrerPolicy="no-referrer"
           onLoad={() => setLoadedSrc(activeSrc)}
-          onError={() => {
-            setFailed((prev) => new Set(prev).add(activeSrc))
-          }}
+          onError={() => markFailed(activeSrc)}
         />
       ) : (
         (fallback ?? (

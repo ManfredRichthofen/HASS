@@ -34,6 +34,7 @@ import {
   parseMassSearchResults,
   parseSearchResults,
   resolveMediaThumbnail,
+  sizedArtUrl,
 } from '#/lib/musicAssistant'
 
 // Each search waits on every provider (Spotify is the slow one) and can't be cancelled,
@@ -178,7 +179,8 @@ function ResultMenu({
 
 function Thumb({ item, round }: { item: MediaSearchItem; round?: boolean }) {
   const [failed, setFailed] = useState(false)
-  const src = resolveMediaThumbnail(item.thumbnail, haUrl, getMassBaseUrl())
+  // Cards are at most ~12rem wide; rows are 48px.
+  const src = sizedArtUrl(resolveMediaThumbnail(item.thumbnail, haUrl, getMassBaseUrl()), 250)
   return src && !failed ? (
     <img
       src={src}
@@ -348,15 +350,18 @@ export function MusicSearch({
     return () => window.clearTimeout(id)
   }, [query])
 
+  // Music Assistant's search is the same from every room; only the media player fallback
+  // depends on the speaker. Keying by room re-ran every search after switching rooms.
+  const searchScope = entities.musicAssistantEntryId ? 'music-assistant' : target
   const searchQuery = useQuery({
-    queryKey: ['music-search', target, activeQuery],
+    queryKey: ['music-search', searchScope, activeQuery],
     enabled: activeQuery.length > 0,
     staleTime: RESULTS_STALE_MS,
     gcTime: 10 * 60_000,
     retry: false,
     // A saved copy shows at once; once older than staleTime it refreshes in the background.
-    initialData: () => readStoredResults()[resultsKey(target, activeQuery)]?.items,
-    initialDataUpdatedAt: () => readStoredResults()[resultsKey(target, activeQuery)]?.at,
+    initialData: () => readStoredResults()[resultsKey(searchScope, activeQuery)]?.items,
+    initialDataUpdatedAt: () => readStoredResults()[resultsKey(searchScope, activeQuery)]?.at,
     placeholderData: keepPreviousData,
     queryFn: async (): Promise<MediaSearchItem[]> => {
       // Music Assistant's own search returns artists and albums for each result.
@@ -412,7 +417,7 @@ export function MusicSearch({
   // Remember queries that found something.
   useEffect(() => {
     if (!activeQuery || searchQuery.isPlaceholderData || !searchQuery.data?.length) return
-    writeStoredResults(resultsKey(target, activeQuery), searchQuery.data)
+    writeStoredResults(resultsKey(searchScope, activeQuery), searchQuery.data)
     setRecentSearches((prev) => {
       const next = [
         activeQuery,
@@ -421,7 +426,7 @@ export function MusicSearch({
       writeRecentSearches(next)
       return next
     })
-  }, [activeQuery, searchQuery.data, searchQuery.isPlaceholderData, target])
+  }, [activeQuery, searchQuery.data, searchQuery.isPlaceholderData, searchScope])
 
   const groups = useMemo(() => {
     const visible = filter === 'all' ? results : results.filter((i) => i.media_class === filter)

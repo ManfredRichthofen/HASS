@@ -33,7 +33,8 @@ export function SpeakersPanel({
   const { rooms, active } = useMusicSessions()
   const actions = useGroupActions()
   const others = active.filter((s) => s.leader !== current.leader)
-  const allSelected = current.members.length === rooms.length
+  const groupable = groupableRooms(rooms, current)
+  const allSelected = groupable.every((r) => current.members.includes(r.id))
   const clear = () => {
     for (const id of current.members.slice(1)) void actions.remove(id)
   }
@@ -52,7 +53,7 @@ export function SpeakersPanel({
       <section className="grid grid-cols-[minmax(0,1fr)] gap-2" aria-label="Playing in">
         <div className="flex min-h-9 items-center justify-between gap-3">
           <span className="text-label">Playing in</span>
-          {rooms.length > 1 ? (
+          {groupable.length > 1 ? (
             <button
               type="button"
               onClick={() => (allSelected ? clear() : void actions.selectAll(current.leader))}
@@ -74,6 +75,7 @@ export function SpeakersPanel({
                   : null
               }
               onFollow={onFollow}
+              onControl={onControl}
             />
           ))}
         </div>
@@ -109,22 +111,31 @@ function OtherSession({ session, onControl }: { session: MusicSession; onControl
 }
 
 /**
+ * Rooms that can play together with the current music: both the room and the music's main
+ * speaker must support grouping (a TV Music Assistant streams to usually can't).
+ */
+function groupableRooms(rooms: RoomInfo[], current: MusicSession) {
+  const leader = rooms.find((r) => r.id === current.leader)
+  if (leader && !leader.canGroup) return rooms.filter((r) => r.id === leader.id)
+  return rooms.filter((r) => r.canGroup && !r.unavailable)
+}
+
+/**
  * Add a room to the music or take it out. The last room stays on (something has
  * to play), and taking out the main speaker hands the music to the next one.
  */
-function useRoomToggle(
-  room: RoomInfo,
-  current: MusicSession,
-  onFollow: (id: string) => void,
-) {
+function useRoomToggle(room: RoomInfo, current: MusicSession, onFollow: (id: string) => void) {
   const actions = useGroupActions()
   const playing = current.state !== 'idle'
   const inSession = current.members.includes(room.id)
+  const { rooms } = useMusicSessions()
   const { value: on, commit } = useOptimisticValue(inSession)
   const locked = on && current.members.length === 1
+  // A room that can't join the music: it can only be played on by itself.
+  const solo = !on && !groupableRooms(rooms, current).some((r) => r.id === room.id)
 
   function toggle() {
-    if (locked || room.unavailable) return
+    if (locked || solo || room.unavailable) return
     if (!on) {
       commit(true, () => actions.add(current.leader, room.id))
     } else if (room.id === current.leader) {
@@ -137,7 +148,7 @@ function useRoomToggle(
     }
   }
 
-  return { on, locked, playing, toggle }
+  return { on, locked, solo, playing, toggle }
 }
 
 /**
@@ -153,8 +164,12 @@ export function RoomChips({
 }) {
   const { rooms } = useMusicSessions()
   const actions = useGroupActions()
-  const available = rooms.filter((r) => !r.unavailable)
+  const available = groupableRooms(rooms, current)
   const everywhere = available.length > 1 && available.every((r) => current.members.includes(r.id))
+  // Rooms that can't join this music (a TV) are left out; Speakers offers them on their own.
+  const chips = rooms.filter(
+    (r) => current.members.includes(r.id) || available.some((a) => a.id === r.id),
+  )
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
@@ -166,7 +181,7 @@ export function RoomChips({
         aria-labelledby="plays-in-label"
         className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5"
       >
-        {rooms.map((room) => (
+        {chips.map((room) => (
           <RoomChip key={room.id} room={room} current={current} onFollow={onFollow} />
         ))}
         {available.length > 1 && !everywhere ? (
@@ -220,15 +235,18 @@ function RoomRow({
   current,
   otherTitle,
   onFollow,
+  onControl,
 }: {
   room: RoomInfo
   current: MusicSession
   /** Set when this room is playing something else. */
   otherTitle: string | null
   onFollow: (id: string) => void
+  /** Control this room on its own instead. */
+  onControl: (id: string) => void
 }) {
   const actions = useGroupActions()
-  const { on, locked, playing, toggle } = useRoomToggle(room, current, onFollow)
+  const { on, locked, solo, playing, toggle } = useRoomToggle(room, current, onFollow)
   const [volume, setVolume] = useState(room.volume)
   useEffect(() => setVolume(room.volume), [room.volume])
 
@@ -242,7 +260,9 @@ function RoomRow({
         ? `Playing ${otherTitle}`
         : room.unavailable
           ? 'Unavailable'
-          : 'Off'
+          : solo
+            ? 'Plays on its own'
+            : 'Off'
 
   return (
     <div
@@ -260,7 +280,7 @@ function RoomRow({
           tabIndex={-1}
           aria-hidden
           onClick={toggle}
-          disabled={room.unavailable || locked}
+          disabled={room.unavailable || locked || solo}
           className="min-h-14 min-w-0 flex-1 cursor-pointer self-stretch text-left disabled:cursor-default"
         >
           <span
@@ -285,12 +305,23 @@ function RoomRow({
             <ArrowRightLeft className="size-3.5" />
             Move
           </button>
+        ) : solo ? (
+          <button
+            type="button"
+            onClick={() => onControl(room.id)}
+            disabled={room.unavailable}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-pill px-3 text-sm font-semibold text-ink-muted transition-ui hover:bg-surface-hover hover:text-ink"
+            aria-label={`Play on ${room.label} instead`}
+          >
+            <Play className="size-3.5" />
+            Play here
+          </button>
         ) : null}
 
         <Switch
           aria-label={`Play in ${room.label}`}
           checked={on}
-          disabled={room.unavailable || locked}
+          disabled={room.unavailable || locked || solo}
           onCheckedChange={toggle}
         />
       </div>

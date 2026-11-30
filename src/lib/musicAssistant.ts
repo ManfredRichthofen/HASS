@@ -23,9 +23,12 @@ export interface MediaSearchResponse {
 
 export type EnqueueMode = 'play' | 'replace' | 'next' | 'replace_next' | 'add'
 
+/** MA's own API sends image objects; HA's `music_assistant.get_queue` sends plain URLs. */
+export type QueueImageValue = QueueImage | string | null
+
 export interface QueueMediaArtist {
   name?: string
-  image?: QueueImage | null
+  image?: QueueImageValue
   metadata?: { images?: QueueImage[] }
 }
 
@@ -36,10 +39,10 @@ export interface QueueMediaItem {
   artists?: QueueMediaArtist[]
   album?:
     | QueueMediaItem
-    | { name?: string; image?: QueueImage | null; metadata?: { images?: QueueImage[] } }
+    | { name?: string; image?: QueueImageValue; metadata?: { images?: QueueImage[] } }
     | string
     | null
-  image?: QueueImage | null
+  image?: QueueImageValue
   metadata?: { images?: QueueImage[] }
 }
 
@@ -59,7 +62,7 @@ export interface QueueItem {
   duration?: number | null
   index?: number
   available?: boolean
-  image?: QueueImage | null
+  image?: QueueImageValue
   media_item?: QueueMediaItem | null
   streamdetails?: {
     stream_metadata?: { image_url?: string | null }
@@ -97,12 +100,6 @@ export interface QueueServiceResponse {
   response?: QueueResponseMap
   service_response?: QueueResponseMap
 }
-
-export const mediaTargets = [
-  { id: 'media_player.all', label: 'Everywhere' },
-  { id: 'media_player.living_room', label: 'Living Room' },
-  { id: 'media_player.kitchen', label: 'Kitchen' },
-] as const
 
 export const mediaClassFilters = [
   { id: 'all', label: 'All' },
@@ -169,10 +166,7 @@ export function parseMassSearchResults(response: unknown): MediaSearchItem[] {
     response?: Record<string, unknown>
     service_response?: Record<string, unknown>
   }
-  const data = (wrapped.response ?? wrapped.service_response ?? response) as Record<
-    string,
-    unknown
-  >
+  const data = (wrapped.response ?? wrapped.service_response ?? response) as Record<string, unknown>
 
   // The same song, album or artist usually comes back once per connected provider
   // (Spotify, Deezer, …) under different URIs. Keep the first and borrow its artwork
@@ -237,8 +231,7 @@ export function normalizeQueue(raw: MusicQueue): MusicQueue {
     crossfade_enabled: Boolean(raw.crossfade_enabled),
     // Undefined when the source does not report it, so callers can fall back
     // from autoplay (newer MA) to Don't Stop the Music (older MA).
-    autoplay_enabled:
-      typeof raw.autoplay_enabled === 'boolean' ? raw.autoplay_enabled : undefined,
+    autoplay_enabled: typeof raw.autoplay_enabled === 'boolean' ? raw.autoplay_enabled : undefined,
     dont_stop_the_music_enabled:
       typeof raw.dont_stop_the_music_enabled === 'boolean'
         ? raw.dont_stop_the_music_enabled
@@ -461,10 +454,11 @@ export function findQueueItemImage(
   }
 
   // Direct image matching type
-  if ('image' in item && item.image && isUsableImage(item.image)) {
-    const type = (item.image.type ?? 'thumb').toLowerCase()
-    if (type === imageType || (!item.image.type && imageType === 'thumb')) {
-      return item.image
+  const direct = 'image' in item ? toQueueImage(item.image) : null
+  if (direct) {
+    const type = (direct.type ?? 'thumb').toLowerCase()
+    if (type === imageType || (!direct.type && imageType === 'thumb')) {
+      return direct
     }
   }
 
@@ -497,14 +491,68 @@ export function findQueueItemImage(
   }
 
   // Last resort: any direct image regardless of type
-  if ('image' in item && isUsableImage(item.image)) return item.image ?? null
-
-  return null
+  return direct
 }
 
 function isUsableImage(image: QueueImage | null | undefined): image is QueueImage {
   if (!image) return false
   return Boolean(image.proxy_id || image.path || image.url)
+}
+
+/** An image field as a QueueImage: a bare URL string becomes a remotely accessible thumb. */
+export function toQueueImage(value: QueueImageValue | undefined): QueueImage | null {
+  if (typeof value === 'string') {
+    const path = value.trim()
+    if (!path) return null
+    return {
+      type: 'thumb',
+      path,
+      remotely_accessible: /^(https?:|data:)/.test(path),
+    }
+  }
+  return isUsableImage(value) ? value : null
+}
+
+/**
+ * Streaming CDNs whose cover URLs carry their size, with the square sizes each serves.
+ * Tidal's list is the set every image kind shares (album 80–1280, artist 160–750,
+ * playlist 160–1080), so a resized artist or playlist URL never 404s.
+ */
+const SIZED_ART_CDNS = [
+  {
+    pattern: /^(https:\/\/resources\.tidal\.com\/images\/[^?#]+\/)(\d+)x(\d+)(\.jpg)$/,
+    sizes: [160, 320, 750],
+  },
+  {
+    pattern: /^(https:\/\/[^/]*dzcdn\.net\/images\/[^/]+\/[^/]+\/)(\d+)x(\d+)(-[^/]*)$/,
+    sizes: [120, 250, 500, 1000],
+  },
+] as const
+
+/**
+ * Ask the CDN for artwork near the size it is drawn at. Music Assistant hands out
+ * 750px Tidal and 500px Deezer covers everywhere, including 48px queue rows.
+ */
+export function sizedArtUrl(url: string | null | undefined, size: number) {
+  if (!url) return url ?? null
+  for (const { pattern, sizes } of SIZED_ART_CDNS) {
+    const match = pattern.exec(url)
+    if (!match) continue
+    // A little under is fine: 512 asks for a 500 cover, not the 1000 one.
+    const target = sizes.find((allowed) => size * 0.95 <= allowed) ?? sizes[sizes.length - 1]
+    return `${match[1]}${target}x${target}${match[4]}`
+  }
+  return url
+}
+
+/**
+ * Order artwork candidates so the ones most likely to load come first. Plain-http URLs
+ * are usually the Music Assistant server on the LAN: away from home they hang until the
+ * browser gives up, so they go last.
+ */
+export function orderArtCandidates(candidates: string[]) {
+  const insecure = (url: string) => url.startsWith('http://')
+  return [...candidates.filter((url) => !insecure(url)), ...candidates.filter(insecure)]
 }
 
 /** Build a browser-loadable URL for a MediaItemImage / QueueImage. */
@@ -572,13 +620,13 @@ export function queueItemImage(
     return item.local_image_encoded
   }
   if (typeof item.media_image === 'string' && item.media_image) {
-    return absoluteAgainst(item.media_image, massBaseUrl)
+    return sizedArtUrl(absoluteAgainst(item.media_image, massBaseUrl), size)
   }
   if (typeof item.discart_image === 'string' && item.discart_image) {
-    return absoluteAgainst(item.discart_image, massBaseUrl)
+    return sizedArtUrl(absoluteAgainst(item.discart_image, massBaseUrl), size)
   }
   const image = findQueueItemImage(item)
-  return mediaImageUrl(image, massBaseUrl, size)
+  return sizedArtUrl(mediaImageUrl(image, massBaseUrl, size), size)
 }
 
 export function formatDuration(seconds: number | null | undefined) {

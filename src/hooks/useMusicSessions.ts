@@ -1,12 +1,7 @@
-import { useEntityGroup, useServiceCall } from 'hass-react'
+import { useServiceCall } from 'hass-react'
 import { useCallback, useMemo } from 'react'
 import { notify } from '#/components/ui/toast'
-import { mediaTargets } from '#/lib/musicAssistant'
-
-/** Room speakers (everything except the "Everywhere" helper player). */
-export const rooms = mediaTargets.filter((t) => t.id !== 'media_player.all')
-const roomIds: string[] = rooms.map((r) => r.id)
-const labelOf = (id: string) => rooms.find((r) => r.id === id)?.label ?? 'Speaker'
+import { useMusicPlayers } from '#/hooks/useMusicPlayers'
 
 export type SessionState = 'playing' | 'paused' | 'idle'
 
@@ -33,13 +28,15 @@ export type RoomInfo = {
   volume: number
   muted: boolean
   unavailable: boolean
+  /** Can be grouped with other speakers; one that can't only plays on its own. */
+  canGroup: boolean
 }
 
 function asState(state: string | undefined): SessionState {
   return state === 'playing' ? 'playing' : state === 'paused' ? 'paused' : 'idle'
 }
 
-export function sessionLabel(members: string[]) {
+export function sessionLabel(members: string[], labelOf: (id: string) => string) {
   const [first, ...rest] = members.map(labelOf)
   if (!first) return 'Speakers'
   if (rest.length === 0) return first
@@ -55,11 +52,10 @@ export function sessionLabel(members: string[]) {
 export function useMusicSessions() {
   // Not `useMediaPlayers()`: it fetches every entity state per mount and
   // re-renders on any media_player change in the house.
-  const players = useEntityGroup(roomIds)
+  const { rooms, states: byId, labelOf } = useMusicPlayers()
 
   return useMemo(() => {
-    const byId = new Map(players.map((p) => [p.entity_id, p]))
-
+    const roomIds = rooms.map((r) => r.id)
     const roomInfo: RoomInfo[] = rooms.map((r) => {
       const p = byId.get(r.id)
       const attrs = (p?.attributes ?? {}) as {
@@ -77,6 +73,7 @@ export function useMusicSessions() {
         volume: Math.round((attrs.volume_level ?? 0) * 100),
         muted: Boolean(attrs.is_volume_muted),
         unavailable: !p || p.state === 'unavailable',
+        canGroup: r.canGroup,
       }
     })
 
@@ -100,19 +97,22 @@ export function useMusicSessions() {
           state: asState(lead?.state),
           title: attrs.media_title ?? null,
           artist: attrs.media_artist ?? null,
-          label: sessionLabel(ordered),
+          label: sessionLabel(ordered, labelOf),
         }
       })
       .sort((a, b) => rank[b.state] - rank[a.state])
 
     const active = sessions.filter((s) => s.state !== 'idle')
     return { rooms: roomInfo, sessions, active }
-  }, [players])
+  }, [rooms, byId, labelOf])
 }
 
 /** Group actions, all in one place, each with its own toast. */
 export function useGroupActions() {
   const { callService } = useServiceCall()
+  const { rooms, labelOf } = useMusicPlayers()
+  // "All rooms" only reaches speakers that can group; one refusing would fail the whole join.
+  const roomIds = useMemo(() => rooms.filter((r) => r.canGroup).map((r) => r.id), [rooms])
 
   const run = useCallback(async (action: () => Promise<unknown>, done: string, fail: string) => {
     try {
@@ -208,6 +208,6 @@ export function useGroupActions() {
           volume_level: value / 100,
         }).catch((e) => notify('Volume failed', e instanceof Error ? e.message : 'Error')),
     }),
-    [callService, run],
+    [callService, run, labelOf, roomIds],
   )
 }

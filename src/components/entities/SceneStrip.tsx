@@ -1,11 +1,12 @@
-import { useServiceCall } from 'hass-react'
+import { useEntityGroup, useServiceCall } from 'hass-react'
 import { Armchair, Clapperboard, LightbulbOff, type LucideIcon, Sunrise } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { notify } from '#/components/ui/toast'
 import { entities, isRoomLight } from '#/config/dashboard'
 import { useScrollSafePress } from '#/hooks/useScrollSafePress'
 import { cn } from '#/lib/cn'
 import { m, snappy, tap } from '#/lib/motion'
+import { activeSceneId, type LightSnapshot, sceneLightIds } from '#/lib/sceneMatch'
 
 const icons: Record<string, LucideIcon> = {
   daylight: Sunrise,
@@ -66,21 +67,40 @@ function SceneCard({
   )
 }
 
-/** Scenes as a grid of cards, all visible without scrolling (Modern: pills). The last scene run stays inverted. */
+const offLightIds = (entities.allLightsOff as readonly string[]).filter(isRoomLight)
+
+/**
+ * Scenes as a grid of cards, all visible without scrolling (Modern: pills).
+ * The selected card is whichever scene the lights are actually in right now,
+ * so it clears when someone changes a light by hand and agrees across devices.
+ */
 export function SceneStrip({ scenes = entities.lightScenes }: { scenes?: readonly LightScene[] }) {
   const { callService } = useServiceCall()
-  const [lastId, setLastId] = useState<string | null>(null)
   const [pendingId, setPendingId] = useState<string | null>(null)
+  const watchedIds = useMemo(() => sceneLightIds(scenes, offLightIds), [scenes])
+  const lights = useEntityGroup(watchedIds)
+  const snapshots = useMemo(
+    () =>
+      new Map<string, LightSnapshot>(
+        lights.map((l) => [
+          l.entity_id,
+          {
+            state: l.state,
+            brightness:
+              typeof l.attributes.brightness === 'number' ? l.attributes.brightness : null,
+          },
+        ]),
+      ),
+    [lights],
+  )
+  const activeId = activeSceneId(scenes, snapshots, offLightIds)
 
   const runScene = (scene: LightScene) => {
-    const previous = lastId
-    setLastId(scene.id)
     setPendingId(scene.id)
     void (async () => {
       try {
         if (scene.kind === 'lights_off') {
-          const entityIds = (entities.allLightsOff as readonly string[]).filter(isRoomLight)
-          await callService('light', 'turn_off', { entity_id: [...entityIds] })
+          await callService('light', 'turn_off', { entity_id: [...offLightIds] })
         } else if (scene.kind === 'actions') {
           for (const action of scene.actions) {
             await callService(action.domain, action.service, action.data)
@@ -88,7 +108,6 @@ export function SceneStrip({ scenes = entities.lightScenes }: { scenes?: readonl
         }
         notify(scene.label)
       } catch (e) {
-        setLastId(previous)
         notify('Scene failed', e instanceof Error ? e.message : 'Error')
       } finally {
         setPendingId(null)
@@ -105,9 +124,13 @@ export function SceneStrip({ scenes = entities.lightScenes }: { scenes?: readonl
       )}
     >
       {scenes.map((scene) => (
-        <SceneCard key={scene.id} scene={scene} selected={lastId === scene.id}
+        <SceneCard
+          key={scene.id}
+          scene={scene}
+          selected={activeId === scene.id}
           pending={pendingId === scene.id}
-          onRun={runScene} />
+          onRun={runScene}
+        />
       ))}
     </div>
   )

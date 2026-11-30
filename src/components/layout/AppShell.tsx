@@ -49,8 +49,14 @@ function DeferredLayoutFeatures() {
   return idle ? <LazyMotion features={loadLayoutFeatures}>{null}</LazyMotion> : null
 }
 
-/** Only surface a connecting notice if HA stays unreachable this long. */
-const CONNECTING_NOTICE_DELAY_MS = 3_000
+/** Cold start: hold the connecting notice this long so a normal first connect doesn't flash it. */
+const FIRST_CONNECT_NOTICE_DELAY_MS = 800
+
+/**
+ * Reconnect after a prior session: show almost immediately, but long enough that
+ * a forced resume reconnect (usually a few hundred ms on LAN) doesn't flash the banner.
+ */
+const RECONNECT_NOTICE_DELAY_MS = 400
 
 function ConnectionAction({
   title,
@@ -168,12 +174,15 @@ function ConnectedShell({ children }: { children: ReactNode }) {
       return
     }
 
-    const timer = window.setTimeout(() => {
-      setShowConnectingNotice(true)
-    }, CONNECTING_NOTICE_DELAY_MS)
+    const timer = window.setTimeout(
+      () => {
+        setShowConnectingNotice(true)
+      },
+      hasBeenConnected ? RECONNECT_NOTICE_DELAY_MS : FIRST_CONNECT_NOTICE_DELAY_MS,
+    )
 
     return () => window.clearTimeout(timer)
-  }, [isOffline])
+  }, [isOffline, hasBeenConnected])
 
   // First-time auth only — otherwise keep the shell interactive while HA connects
   // in the background and only show a notice after a short delay.

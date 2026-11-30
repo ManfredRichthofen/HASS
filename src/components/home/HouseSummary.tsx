@@ -27,8 +27,10 @@ import { Dialog, DialogClose, DialogContent } from '#/components/ui/dialog'
 import { Drawer, DrawerContent } from '#/components/ui/drawer'
 import { notify } from '#/components/ui/toast'
 import { entities, isRoomLight } from '#/config/dashboard'
-import { useOptimisticValue } from '#/hooks/useOptimisticValue'
 import { cn } from '#/lib/cn'
+
+/** How long to wait for the lock to report its new state before saying it didn't move. */
+const LOCK_CONFIRM_MS = 30_000
 
 const watchedLights = (entities.allLightsOff as readonly string[]).filter(isRoomLight)
 
@@ -98,25 +100,81 @@ export function HouseSummary() {
     (outdoor.value != null ? Number(outdoor.value) : null)
   const condition = String(weather.condition ?? weather.state ?? '')
   const WeatherIcon = weatherIcon(condition)
-  const { value: locked, commit: commitLocked } = useOptimisticValue(
-    !lock.isUnavailable && lock.isLocked,
+  // The door is only called locked once the lock itself says so: a request in
+  // flight shows as "locking…", and the toast waits for the real state.
+  const [lockRequest, setLockRequest] = useState<{ to: 'lock' | 'unlock'; from: string } | null>(
+    null,
   )
+  const lockState = String(lock.state ?? '')
+  const locked = !lock.isUnavailable && lockState === 'locked'
+  const jammed = lockState === 'jammed'
+  const lockMoving =
+    lockRequest != null ||
+    lockState === 'locking' ||
+    lockState === 'unlocking' ||
+    lockState === 'opening'
+  const movingTo =
+    lockRequest?.to ??
+    (lockState === 'locking'
+      ? 'lock'
+      : lockState === 'unlocking' || lockState === 'opening'
+        ? 'unlock'
+        : null)
+
+  useEffect(() => {
+    if (lockRequest == null) return
+    const { to, from } = lockRequest
+    const done =
+      to === 'lock' ? lockState === 'locked' : lockState === 'unlocked' || lockState === 'open'
+    if (done) {
+      notify(to === 'lock' ? 'Locked' : 'Unlocked', 'Front door')
+      setLockRequest(null)
+      return
+    }
+    // Only a fresh jam counts; retrying from a jammed lock waits for a new state.
+    if (lockState === 'jammed' && from !== 'jammed') {
+      notify('Lock jammed', 'Front door')
+      setLockRequest(null)
+      return
+    }
+    const id = window.setTimeout(() => {
+      notify(to === 'lock' ? 'Didn’t lock' : 'Didn’t unlock', 'Front door hasn’t responded')
+      setLockRequest(null)
+    }, LOCK_CONFIRM_MS)
+    return () => window.clearTimeout(id)
+  }, [lockRequest, lockState])
 
   const changeLock = () => {
-    if (lock.isUnavailable) return
+    if (lock.isUnavailable || lockMoving) return
     setConfirmLockOpen(false)
-    const nextLocked = !locked
-    commitLocked(nextLocked, async () => {
-      try {
-        if (locked) await lock.unlock()
-        else await lock.lock()
-        notify(nextLocked ? 'Locked' : 'Unlocked', 'Front door')
-      } catch (e) {
-        notify('Lock failed', e instanceof Error ? e.message : 'Error')
-        throw e
-      }
+    const to = locked ? 'unlock' : 'lock'
+    setLockRequest({ to, from: lockState })
+    void (to === 'unlock' ? lock.unlock() : lock.lock()).catch((e: unknown) => {
+      setLockRequest(null)
+      notify('Lock failed', e instanceof Error ? e.message : 'Error')
     })
   }
+
+  const doorPhrase = jammed ? (
+    <>
+      the front door lock is <span className="text-danger">jammed</span>
+    </>
+  ) : (
+    <>
+      the front door is{' '}
+      <span className={cn(!locked && !lockMoving && 'text-danger')}>
+        {movingTo === 'lock'
+          ? 'locking…'
+          : movingTo === 'unlock'
+            ? 'unlocking…'
+            : locked
+              ? 'locked'
+              : lockState === 'open'
+                ? 'open'
+                : 'unlocked'}
+      </span>
+    </>
+  )
 
   const people = occupancy.isUnavailable ? null : someoneHome ? "someone's home" : 'nobody is home'
   const modeName = String(mode.state ?? '').toLowerCase()
@@ -152,7 +210,7 @@ export function HouseSummary() {
             {!weather.isUnavailable ? (
               <Link
                 to="/climate"
-                className="inline-flex min-h-11 items-center gap-1.5 text-[0.8125rem] text-ink-muted capitalize @xl:min-h-11"
+                className="inline-flex min-h-11 items-center gap-1.5 text-[0.8125rem] text-ink-muted capitalize"
               >
                 <WeatherIcon className="size-[18px]" />
                 {temp != null && !Number.isNaN(temp) ? `${Math.round(temp)}° ` : ''}
@@ -170,7 +228,6 @@ export function HouseSummary() {
         </div>
 
         <p
-          aria-live="polite"
           className={cn(
             'text-display text-[2.125rem] leading-[1.1] text-balance text-ink',
             '@xl:max-w-[26ch] @xl:text-[1.75rem] @xl:leading-[1.15] @xl:text-pretty',
@@ -188,16 +245,7 @@ export function HouseSummary() {
           >
             {lightsLabel}
           </Link>
-          {lock.isUnavailable ? (
-            '.'
-          ) : (
-            <>
-              {' '}
-              and the front door is{' '}
-              <span className={cn(!locked && 'text-danger')}>{locked ? 'locked' : 'unlocked'}</span>
-              .
-            </>
-          )}
+          {lock.isUnavailable ? '.' : <> and {doorPhrase}.</>}
         </p>
         {modeNote ? <p className="-mt-1 text-sm text-ink-muted">{modeNote}</p> : null}
 
@@ -226,17 +274,44 @@ export function HouseSummary() {
           {!lock.isUnavailable ? (
             <button
               type="button"
-              aria-haspopup="dialog"
-              aria-label={locked ? 'Unlock front door' : 'Lock front door'}
-              onClick={() => (locked ? setConfirmLockOpen(true) : changeLock())}
+              aria-haspopup={locked && !lockMoving ? 'dialog' : undefined}
+              aria-busy={lockMoving}
+              aria-disabled={lockMoving}
+              aria-label={
+                lockMoving
+                  ? movingTo === 'unlock'
+                    ? 'Front door unlocking'
+                    : 'Front door locking'
+                  : jammed
+                    ? 'Front door lock jammed. Try locking again'
+                    : locked
+                      ? 'Unlock front door'
+                      : 'Lock front door'
+              }
+              onClick={() => {
+                if (lockMoving) return
+                if (locked) setConfirmLockOpen(true)
+                else changeLock()
+              }}
               className={cn(
                 'press grid size-11 shrink-0 place-items-center rounded-pill border-ui border-border outline-none',
                 'focus-visible:ring-2 focus-visible:ring-accent',
                 'modern:border-transparent modern:bg-surface',
-                locked ? 'text-success' : 'text-danger',
+                lockMoving
+                  ? 'cursor-progress text-ink-muted'
+                  : locked
+                    ? 'text-success'
+                    : 'text-danger',
               )}
             >
-              {locked ? <Lock className="size-5" /> : <LockOpen className="size-5" />}
+              {/* Pulse is an opacity fade, so it stays under reduced motion. */}
+              <span className={cn('grid place-items-center', lockMoving && 'animate-pulse')}>
+                {(lockMoving ? movingTo === 'lock' : locked) ? (
+                  <Lock className="size-5" />
+                ) : (
+                  <LockOpen className="size-5" />
+                )}
+              </span>
             </button>
           ) : null}
         </div>

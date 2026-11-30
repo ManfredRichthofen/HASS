@@ -95,26 +95,32 @@ export function QuickDeviceRow({ className }: { className?: string }) {
           caption={<Swap text={musicCaption} />}
           trailing={
             isActive ? (
-              <AnimatePresence mode="wait" initial={false}>
-                <m.button
-                  key={isPlaying ? 'pause' : 'play'}
-                  type="button"
-                  initial={swapIcon.initial}
-                  animate={swapIcon.animate}
-                  exit={swapIcon.exit}
-                  transition={swapIcon.transition}
-                  whileTap={tap.hard}
-                  onClick={togglePlayback}
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="relative z-10 mr-1.5 grid size-11 shrink-0 place-items-center rounded-pill bg-accent text-on-accent"
-                >
-                  {isPlaying ? (
-                    <Pause className="size-4" fill="currentColor" />
-                  ) : (
-                    <Play className="size-4" fill="currentColor" />
-                  )}
-                </m.button>
-              </AnimatePresence>
+              // One button for both states so keyboard focus survives the toggle;
+              // only the icon inside swaps.
+              <m.button
+                type="button"
+                whileTap={tap.hard}
+                onClick={togglePlayback}
+                aria-label={isPlaying ? 'Pause music' : 'Play music'}
+                className="relative z-10 mr-1.5 grid size-11 shrink-0 place-items-center rounded-pill bg-accent text-on-accent"
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  <m.span
+                    key={isPlaying ? 'pause' : 'play'}
+                    initial={swapIcon.initial}
+                    animate={swapIcon.animate}
+                    exit={swapIcon.exit}
+                    transition={swapIcon.transition}
+                    className="grid place-items-center"
+                  >
+                    {isPlaying ? (
+                      <Pause className="size-4" fill="currentColor" aria-hidden />
+                    ) : (
+                      <Play className="size-4" fill="currentColor" aria-hidden />
+                    )}
+                  </m.span>
+                </AnimatePresence>
+              </m.button>
             ) : (
               chevron
             )

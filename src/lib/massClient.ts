@@ -132,6 +132,11 @@ export function moveQueueItemEnd(queueId: string, queueItemId: string) {
   })
 }
 
+/** Start the queue again from its current item, also from idle (not just paused). */
+export function resumeQueue(queueId: string) {
+  return massCommand<void>('player_queues/resume', { queue_id: queueId })
+}
+
 export function playQueueIndex(queueId: string, index: number | string) {
   return massCommand<void>('player_queues/play_index', {
     queue_id: queueId,

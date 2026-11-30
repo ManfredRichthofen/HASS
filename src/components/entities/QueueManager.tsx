@@ -1,6 +1,4 @@
-import { useServiceCall } from 'hass-react'
 import {
-  type LucideIcon,
   ArrowDown,
   ArrowUp,
   AudioLines,
@@ -9,6 +7,7 @@ import {
   ListMusic,
   ListStart,
   Loader2,
+  type LucideIcon,
   MoreHorizontal,
   Pause,
   Play,
@@ -38,14 +37,13 @@ import { useOptimisticValue } from '#/hooks/useOptimisticValue'
 import { cn } from '#/lib/cn'
 import {
   formatDuration,
-  mediaTargets,
   nextRepeatMode,
+  playerArtSources,
   type QueueItem,
   queueItemArtist,
   queueItemImage,
   queueItemTitle,
   repeatModeLabel,
-  playerArtSources,
 } from '#/lib/musicAssistant'
 
 /** Matches QUEUE_PAGE_SIZE in useMusicQueue: each "show more" reveals one fetched page. */
@@ -61,7 +59,10 @@ type Player = ReturnType<typeof useMusicQueue>['player']
  */
 function reportAnchor(position: number | null, reportedAt: unknown) {
   const at = Date.parse(String(reportedAt ?? ''))
-  return { position: position ?? 0, at: Number.isFinite(at) ? Math.min(at, Date.now()) : Date.now() }
+  return {
+    position: position ?? 0,
+    at: Number.isFinite(at) ? Math.min(at, Date.now()) : Date.now(),
+  }
 }
 
 function useLivePosition(
@@ -146,8 +147,9 @@ function PlaybackProgress({
   }
 
   // Until HA has reported a position (just after a reload), keep the row's space but don't
-  // draw a 0:00 bar that then jumps to the real position.
-  const known = player.mediaPosition != null
+  // draw a 0:00 bar that then jumps to the real position. An idle speaker keeps reporting
+  // its last position (often past the end of the track), so it gets no bar either.
+  const known = player.mediaPosition != null && !player.isIdle
 
   return (
     <div className={cn('grid gap-1', !known && 'invisible')}>
@@ -165,7 +167,9 @@ function PlaybackProgress({
       <div className="flex justify-between text-[0.8125rem] text-ink-faint tabular-nums">
         <span>{formatDuration(shown)}</span>
         <span>
-          {duration ? `−${formatDuration(Math.max(0, duration - shown))}` : formatDuration(duration)}
+          {duration
+            ? `−${formatDuration(Math.max(0, duration - shown))}`
+            : formatDuration(duration)}
         </span>
       </div>
     </div>
@@ -232,71 +236,29 @@ function ActionTile({
   )
 }
 
-function PlayerSkeleton({
-  view,
-  artClassName,
-}: {
-  view: 'all' | 'player' | 'queue'
-  artClassName?: string
-}) {
-  if (view === 'player') {
-    return (
-      <section
-        className="flex min-h-0 flex-1 flex-col justify-center gap-4"
-        aria-busy="true"
-        aria-label="Loading now playing"
-      >
-        <div className="grid aspect-square min-h-0 w-full shrink place-items-center [container-type:size]">
-          <div className="size-[calc(min(100cqw,100cqh)-12px)] animate-pulse rounded-card bg-surface-hover glass:rounded-pill" />
-        </div>
-        <div className="space-y-2">
-          <div className="h-7 w-3/4 max-w-xs animate-pulse rounded-control bg-surface-hover" />
-          <div className="h-4 w-1/2 max-w-[12rem] animate-pulse rounded-control bg-surface-hover" />
-        </div>
-        <div className="h-1.5 animate-pulse rounded-pill bg-surface-hover" />
-        <div className="flex items-center justify-between px-1">
-          <div className="size-11 animate-pulse rounded-pill bg-surface-hover" />
-          <div className="size-14 animate-pulse rounded-pill bg-surface-hover" />
-          <div className="size-[4.5rem] animate-pulse rounded-pill bg-surface-hover" />
-          <div className="size-14 animate-pulse rounded-pill bg-surface-hover" />
-          <div className="size-11 animate-pulse rounded-pill bg-surface-hover" />
-        </div>
-        <div className="h-1.5 animate-pulse rounded-pill bg-surface-hover" />
-      </section>
-    )
-  }
+function PlayerSkeleton() {
   return (
-    <section className="grid gap-4" aria-busy="true" aria-label="Loading now playing">
-      <div className="grid gap-4">
-        <div className={cn('relative mx-auto w-full', artClassName)}>
-          <div className="aspect-square w-full animate-pulse rounded-card bg-surface-hover glass:rounded-pill" />
-        </div>
-
-        <div className="flex items-end justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="h-3 w-20 animate-pulse rounded-control bg-surface-hover" />
-            <div className="h-8 w-3/4 max-w-xs animate-pulse rounded-control bg-surface-hover" />
-            <div className="h-4 w-1/2 max-w-[12rem] animate-pulse rounded-control bg-surface-hover" />
-          </div>
-          <div className="size-11 shrink-0 animate-pulse rounded-pill bg-surface-hover" />
-        </div>
+    <section
+      className="flex min-h-0 flex-1 flex-col justify-center gap-4"
+      aria-busy="true"
+      aria-label="Loading now playing"
+    >
+      <div className="grid aspect-square min-h-0 w-full shrink place-items-center [container-type:size]">
+        <div className="size-[calc(min(100cqw,100cqh)-12px)] animate-pulse rounded-card bg-surface-hover glass:rounded-pill" />
       </div>
-
-      <div className="grid gap-2.5">
-        <div className="h-1.5 animate-pulse rounded-pill bg-surface-hover" />
-        <div className="flex justify-between">
-          <div className="h-3 w-8 animate-pulse rounded-control bg-surface-hover" />
-          <div className="h-3 w-10 animate-pulse rounded-control bg-surface-hover" />
-        </div>
+      <div className="space-y-2">
+        <div className="h-7 w-3/4 max-w-xs animate-pulse rounded-control bg-surface-hover" />
+        <div className="h-4 w-1/2 max-w-[12rem] animate-pulse rounded-control bg-surface-hover" />
       </div>
-
+      <div className="h-1.5 animate-pulse rounded-pill bg-surface-hover" />
       <div className="flex items-center justify-between px-1">
         <div className="size-11 animate-pulse rounded-pill bg-surface-hover" />
         <div className="size-14 animate-pulse rounded-pill bg-surface-hover" />
-        <div className="size-19 animate-pulse rounded-pill bg-surface-hover" />
+        <div className="size-[4.5rem] animate-pulse rounded-pill bg-surface-hover" />
         <div className="size-14 animate-pulse rounded-pill bg-surface-hover" />
         <div className="size-11 animate-pulse rounded-pill bg-surface-hover" />
       </div>
+      <div className="h-1.5 animate-pulse rounded-pill bg-surface-hover" />
     </section>
   )
 }
@@ -345,7 +307,6 @@ const QueueRow = memo(function QueueRow({
   rowBusy,
   disabled,
   canManage,
-  supportMoveToEnd,
   isFirstMovable,
   isLast,
   onAction,
@@ -358,7 +319,6 @@ const QueueRow = memo(function QueueRow({
   rowBusy: boolean
   disabled: boolean
   canManage: boolean
-  supportMoveToEnd: boolean
   isFirstMovable: boolean
   isLast: boolean
   onAction: (action: QueueRowAction, item: QueueItem, itemId: string, index: number) => void
@@ -448,7 +408,7 @@ const QueueRow = memo(function QueueRow({
               onClick={() => act('down')}
             />
           ) : null}
-          {supportMoveToEnd && !isLast ? (
+          {!isLast ? (
             <ActionTile
               icon={<ListEnd className="size-[18px]" />}
               label="To end"
@@ -467,14 +427,6 @@ const QueueRow = memo(function QueueRow({
   )
 })
 
-/**
- * The music player and its queue. `view` lets the Music page place the player
- * and the up-next list in different panels; `artClassName` sizes the artwork
- * so the player fits the screen without scrolling. In `player` view the
- * artwork instead fills whatever height is left, so the player always fits.
- * `endlessToggle` puts the Endless Mix switch at the top of the queue, so the
- * player itself stays uncluttered.
- */
 export type GroupVolume = {
   value: number
   muted: boolean
@@ -482,20 +434,22 @@ export type GroupVolume = {
   toggleMute: () => Promise<void>
 }
 
+/**
+ * The music player or its queue: the Music page places them in different panels.
+ * In `player` view the artwork fills whatever height is left, so the player always
+ * fits. `endlessToggle` puts the Endless Mix switch at the top of the queue, so the
+ * player itself stays uncluttered.
+ */
 export function QueueManager({
   target,
-  onTargetChange,
-  view = 'all',
-  artClassName = 'max-w-[22rem]',
+  view,
   endlessToggle = false,
   heading = true,
   groupVolume,
   onSearch,
 }: {
   target: string
-  onTargetChange: (id: string) => void
-  view?: 'all' | 'player' | 'queue'
-  artClassName?: string
+  view: 'player' | 'queue'
   endlessToggle?: boolean
   /** Show the "Up next" title (off when a tab already says it). */
   heading?: boolean
@@ -507,16 +461,14 @@ export function QueueManager({
   /** Offer a way to find music when nothing is playing. */
   onSearch?: () => void
 }) {
-  const showPlayer = view !== 'queue'
-  const showQueue = view !== 'player'
-  const { callService } = useServiceCall()
+  const showPlayer = view === 'player'
+  const showQueue = view === 'queue'
   // The player view drives refreshes; a queue view next to it only reads the shared query.
-  const queueApi = useMusicQueue(target, { primary: view !== 'queue' })
+  const queueApi = useMusicQueue(target, { primary: showPlayer })
   const {
     queue,
     items,
     configured,
-    viaMassQueue,
     massUrl,
     loading,
     fetching,
@@ -532,9 +484,7 @@ export function QueueManager({
   const [busy, setBusy] = useState<string | null>(null)
   const [skipping, setSkipping] = useState<'prev' | 'next' | null>(null)
   const [visibleCount, setVisibleCount] = useState(ROW_PAGE)
-  const [menuOpen, setMenuOpen] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
-  const transferMenuRef = useRef<HTMLDivElement>(null)
   const { value: isPlaying, commit: commitPlaying } = useOptimisticValue(player.isPlaying)
   const { value: isMuted, commit: commitMuted } = useOptimisticValue(
     Boolean(groupVolume ? groupVolume.muted : player.isMuted),
@@ -556,32 +506,21 @@ export function QueueManager({
     setVolume(serverVolume)
   }, [serverVolume])
 
-  useEffect(() => {
-    if (!menuOpen) return
-    const handlePointerDown = (event: MouseEvent | PointerEvent) => {
-      if (transferMenuRef.current?.contains(event.target as Node)) return
-      setMenuOpen(false)
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false)
-    }
-    document.addEventListener('pointerdown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [menuOpen])
-
   const currentTitle = queueItemTitle(queue?.current_item) ?? player.mediaTitle
   const currentArtist = queueItemArtist(queue?.current_item) ?? player.mediaArtist
   const playerArt = playerArtSources(player.attributes, haUrl)
   const queueArt = queueItemImage(queue?.current_item, massUrl, 512)
+  // The queue list (mass_queue) carries its own flat CDN art for the same item.
+  const currentListItem = useMemo(() => {
+    const currentId = queue?.current_item?.queue_item_id
+    return currentId ? items.find((item) => item.queue_item_id === currentId) : undefined
+  }, [items, queue?.current_item?.queue_item_id])
+  const listArt = queueItemImage(currentListItem, massUrl, 512)
   const playerArtKey = playerArt.join('|')
   // biome-ignore lint/correctness/useExhaustiveDependencies: playerArtKey is the by-value key for playerArt
   const currentArtSources = useMemo(
-    () => uniqueArtCandidates(queueArt, ...playerArt),
-    [queueArt, playerArtKey],
+    () => uniqueArtCandidates(queueArt, listArt, ...playerArt),
+    [queueArt, listArt, playerArtKey],
   )
   const duration = player.mediaDuration ?? queue?.current_item?.duration ?? null
 
@@ -635,10 +574,6 @@ export function QueueManager({
   const unavailable = player.isUnavailable
   const hasNowPlaying = Boolean(currentTitle) && (isPlaying || player.isPaused || items.length > 0)
   const canManageItems = configured
-  const transferTargets = useMemo(
-    () => mediaTargets.filter((playerTarget) => playerTarget.id !== target),
-    [target],
-  )
 
   async function run(key: string, action: () => Promise<void>, failLabel: string) {
     setBusy(key)
@@ -702,7 +637,7 @@ export function QueueManager({
     commitPlaying(next, async () => {
       try {
         if (isPlaying) await player.pause()
-        else await player.play()
+        else await queueApi.resume()
       } catch (e) {
         notify('Playback failed', e instanceof Error ? e.message : 'Error')
         throw e
@@ -721,30 +656,15 @@ export function QueueManager({
     })
   }
 
-  async function transferTo(destination: string) {
-    setMenuOpen(false)
-    await run(
-      'transfer',
-      async () => {
-        await callService('music_assistant', 'transfer_queue', {
-          entity_id: destination,
-          source_player: target,
-          auto_play: true,
-        })
-        onTargetChange(destination)
-        await refresh()
-      },
-      'Transfer failed',
-    )
-  }
-
   function toggleEndless(next = !endlessMixEnabled) {
     if (next === endlessMixEnabled) return
     runToggle(async () => {
       await queueApi.setEndlessMix(next)
       notify(
         next ? 'Endless Mix on' : 'Endless Mix off',
-        next ? 'Similar songs will play when the queue ends' : 'Music will stop when the queue ends',
+        next
+          ? 'Similar songs will play when the queue ends'
+          : 'Music will stop when the queue ends',
       )
     }, 'Endless Mix failed')
   }
@@ -763,8 +683,8 @@ export function QueueManager({
   return (
     <div
       className={cn(
-        view === 'all' ? 'space-y-5' : 'grid grid-cols-[minmax(0,1fr)] gap-5',
-        view === 'player' && 'flex h-full min-h-0 flex-col',
+        'grid grid-cols-[minmax(0,1fr)] gap-5',
+        showPlayer && 'flex h-full min-h-0 flex-col',
       )}
     >
       {endlessToggle ? (
@@ -801,27 +721,22 @@ export function QueueManager({
         </div>
       ) : null}
 
-      {loading && showPlayer && !hasNowPlaying ? (
-        <PlayerSkeleton view={view} artClassName={artClassName} />
-      ) : null}
+      {loading && showPlayer && !hasNowPlaying ? <PlayerSkeleton /> : null}
 
       {loading && showQueue && upNext.length === 0 ? <QueueSkeleton /> : null}
 
-      {!loading &&
-      (view === 'queue'
-        ? upNext.length === 0
-        : !hasNowPlaying && (view === 'player' || upNext.length === 0)) ? (
+      {!loading && (showQueue ? upNext.length === 0 : !hasNowPlaying) ? (
         <div className="rounded-card border-ui border-dashed border-border-subtle px-4 py-10 text-center">
           <ListMusic className="mx-auto size-7 text-ink-faint" />
           <p className="mt-3 text-sm font-medium text-ink">
-            {view === 'queue' ? 'Nothing queued' : 'Nothing playing'}
+            {showQueue ? 'Nothing queued' : 'Nothing playing'}
           </p>
           <p className="mt-1 text-[0.8125rem] text-ink-muted">
-            {view === 'queue'
+            {showQueue
               ? 'Songs you add from Search show up here.'
               : 'Find a song, artist or playlist to start.'}
           </p>
-          {onSearch && view !== 'queue' ? (
+          {onSearch && showPlayer ? (
             <Button variant="accent" className="mt-5" onClick={onSearch}>
               <Search className="size-[18px]" aria-hidden />
               Search music
@@ -833,92 +748,35 @@ export function QueueManager({
       {showPlayer && hasNowPlaying ? (
         <section
           className={cn(
-            'grid gap-4',
-            view === 'player' && 'flex min-h-0 flex-1 flex-col justify-center',
+            'flex min-h-0 flex-1 flex-col justify-center gap-4',
             // Portrait tablet: artwork on the left, everything else beside it.
-            view === 'player' &&
-              '@xl:portrait:grid @xl:portrait:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] @xl:portrait:content-center @xl:portrait:gap-x-8 @xl:portrait:gap-y-3',
+            '@xl:portrait:grid @xl:portrait:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] @xl:portrait:content-center @xl:portrait:gap-x-8 @xl:portrait:gap-y-3',
           )}
           aria-label="Now playing"
         >
-          <div
-            className={cn(
-              'grid gap-4',
-              view === 'player' && 'flex min-h-0 shrink flex-col @xl:portrait:contents',
-            )}
-          >
-            {view === 'player' ? (
-              // The artwork takes whatever height is left, so the player always fits.
-              <div className="grid aspect-square min-h-0 w-full shrink place-items-center [container-type:size] @xl:portrait:col-start-1 @xl:portrait:row-span-4 @xl:portrait:row-start-1 @xl:portrait:self-center">
-                <div className="size-[calc(min(100cqw,100cqh)-12px)]">
-                  <MediaArt sources={currentArtSources} label="Now playing artwork" size="hero" />
-                </div>
-              </div>
-            ) : (
-              <div className={cn('relative mx-auto w-full', artClassName)}>
+          <div className="flex min-h-0 shrink flex-col gap-4 @xl:portrait:contents">
+            {/* The artwork takes whatever height is left, so the player always fits. */}
+            <div className="grid aspect-square min-h-0 w-full shrink place-items-center [container-type:size] @xl:portrait:col-start-1 @xl:portrait:row-span-4 @xl:portrait:row-start-1 @xl:portrait:self-center">
+              <div className="size-[calc(min(100cqw,100cqh)-12px)]">
                 <MediaArt sources={currentArtSources} label="Now playing artwork" size="hero" />
               </div>
-            )}
+            </div>
 
             <div className="flex items-end justify-between gap-3">
               <div className="min-w-0">
-                {view === 'player' ? null : (
-                  <p className="text-label mb-1">{isPlaying ? 'Now playing' : 'Paused'}</p>
-                )}
-                <p
-                  className={cn(
-                    'text-display line-clamp-2 text-[1.75rem] leading-[1.1] text-ink',
-                    view === 'player' &&
-                      'line-clamp-none truncate pb-0.5 text-[1.625rem] leading-[1.2]',
-                  )}
-                >
+                <p className="text-display truncate pb-0.5 text-[1.625rem] leading-[1.2] text-ink">
                   {currentTitle ?? 'Unknown track'}
                 </p>
                 {currentArtist ? (
                   <p className="mt-0.5 truncate text-[0.9375rem] text-ink-muted">{currentArtist}</p>
                 ) : null}
               </div>
-              <div className="relative shrink-0" ref={transferMenuRef}>
-                {view === 'player' ? (
-                  ensuring ? (
-                    <Loader2
-                      className="m-3 size-5 animate-spin text-ink-faint"
-                      aria-label="Connecting to Music Assistant"
-                    />
-                  ) : null
-                ) : (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    disabled={unavailable || busy !== null}
-                    aria-label="Queue options"
-                    aria-expanded={menuOpen}
-                    aria-haspopup="menu"
-                    onClick={() => setMenuOpen((open) => !open)}
-                  >
-                    <MoreHorizontal className="size-5" />
-                  </Button>
-                )}
-                {menuOpen ? (
-                  <div
-                    role="menu"
-                    aria-label="Move queue"
-                    className="absolute right-0 bottom-full z-20 mb-1 min-w-[12rem] overflow-hidden rounded-control border-ui border-border bg-canvas-elevated shadow-sheet"
-                  >
-                    {transferTargets.map((dest) => (
-                      <button
-                        key={dest.id}
-                        type="button"
-                        role="menuitem"
-                        className="block min-h-11 w-full px-4 py-2.5 text-left text-sm text-ink transition hover:bg-surface-hover"
-                        onClick={() => void transferTo(dest.id)}
-                      >
-                        Move to {dest.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
+              {ensuring ? (
+                <Loader2
+                  className="m-3 size-5 shrink-0 animate-spin text-ink-faint"
+                  aria-label="Connecting to Music Assistant"
+                />
+              ) : null}
             </div>
           </div>
 
@@ -1005,7 +863,7 @@ export function QueueManager({
             </button>
           </div>
 
-          {view === 'player' ? (
+          {showPlayer ? (
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1092,7 +950,6 @@ export function QueueManager({
 
           <div
             className={cn(
-              view === 'all' && 'max-h-[30rem] overflow-y-auto overscroll-contain',
               'rounded-card border-ui border-border-subtle bg-surface pr-1.5 pl-3 shadow-card modern:border-transparent',
             )}
           >
@@ -1110,10 +967,7 @@ export function QueueManager({
                     rowBusy={busy === itemId}
                     disabled={unavailable || busy !== null}
                     canManage={canManageItems}
-                    supportMoveToEnd={!viaMassQueue}
-                    isFirstMovable={
-                      currentIndex == null ? index === 0 : index <= currentIndex + 1
-                    }
+                    isFirstMovable={currentIndex == null ? index === 0 : index <= currentIndex + 1}
                     isLast={fullyLoaded && index === items.length - 1}
                     onAction={handleRowAction}
                   />

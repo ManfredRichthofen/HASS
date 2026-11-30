@@ -3,12 +3,13 @@ import { useServiceCall } from 'hass-react'
 import { Minus, Music2, Pause, Play, Plus, Tv } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { TvRemoteCard } from '#/components/entities/TvRemoteCard'
-import { MediaArt } from '#/components/media/MediaArt'
+import { MediaArt, uniqueArtCandidates } from '#/components/media/MediaArt'
 import { Drawer, DrawerContent } from '#/components/ui/drawer'
 import { notify } from '#/components/ui/toast'
 import { entities } from '#/config/dashboard'
 import { haUrl } from '#/config/ha'
 import type { useActiveMedia } from '#/hooks/useActiveMedia'
+import { useCachedQueueArt } from '#/hooks/useMusicQueue'
 import { useOptimisticValue } from '#/hooks/useOptimisticValue'
 import type { useTvNowPlaying } from '#/hooks/useTvNowPlaying'
 import { cn } from '#/lib/cn'
@@ -74,7 +75,16 @@ export function NowPlayingBar({
     }
   }
 
-  const artKey = playerArtSources(shown.attributes, haUrl).join('|')
+  // Music: the queue's cover first, like the Music page, so both show the same art at once.
+  // A grouped speaker's queue lives on its group's main speaker (listed first).
+  const groupLeader = (media.player.attributes as { group_members?: string[] }).group_members?.[0]
+  const queueArt = useCachedQueueArt(
+    tvMode ? [] : [media.entityId, groupLeader],
+    tvMode ? null : media.mediaTitle,
+  )
+  const artKey = uniqueArtCandidates(queueArt, ...playerArtSources(shown.attributes, haUrl)).join(
+    '|',
+  )
   const artSources = useMemo(() => (artKey ? artKey.split('|') : []), [artKey])
 
   const title = tvMode ? (tvNow.title ?? tvNow.app ?? 'TV on') : (media.mediaTitle ?? 'Playing')

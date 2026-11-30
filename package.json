@@ -17,6 +17,7 @@
     "android:dev": "node scripts/patch-android-location.mjs && tauri android dev",
     "android:build": "node scripts/patch-android-location.mjs && tauri android build --apk --target aarch64",
     "android:patch": "node scripts/patch-android-location.mjs",
+    "test": "bun test src",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write ."
@@ -50,6 +51,7 @@
     "@tanstack/react-router-devtools": "1.167.2",
     "@tanstack/router-cli": "^1.168.0",
     "@tauri-apps/cli": "^2.12.6",
+    "@types/bun": "^1.4.5",
     "@types/node": "^22.20.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

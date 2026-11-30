@@ -116,9 +116,7 @@ function MusicPage() {
         variants={staggerItem}
         className="flex shrink-0 flex-col gap-3 pt-[max(0.25rem,env(safe-area-inset-top))] @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-6"
       >
-        <h1 className="text-display text-[2rem] leading-none text-ink md:text-[2.5rem]">
-          Music
-        </h1>
+        <h1 className="text-display text-[2rem] leading-none text-ink md:text-[2.5rem]">Music</h1>
         <button
           type="button"
           onClick={() => setPanel('speakers')}
@@ -143,7 +141,6 @@ function MusicPage() {
             <QueueManager
               view="player"
               target={target}
-              onTargetChange={setPicked}
               groupVolume={groupVolume}
               onSearch={openSearch}
             />
@@ -190,13 +187,7 @@ function MusicPage() {
                 transition={panelFade.transition}
               >
                 {panel === 'queue' ? (
-                  <QueueManager
-                    view="queue"
-                    endlessToggle
-                    heading={false}
-                    target={target}
-                    onTargetChange={setPicked}
-                  />
+                  <QueueManager view="queue" endlessToggle heading={false} target={target} />
                 ) : null}
 
                 {panel === 'speakers' ? speakersPanel : null}
@@ -218,13 +209,7 @@ function MusicPage() {
       <Drawer {...sheetProps('queue')}>
         <DrawerContent title="Up next">
           {sheet === 'queue' ? (
-            <QueueManager
-              view="queue"
-              endlessToggle
-              heading={false}
-              target={target}
-              onTargetChange={setPicked}
-            />
+            <QueueManager view="queue" endlessToggle heading={false} target={target} />
           ) : null}
         </DrawerContent>
       </Drawer>

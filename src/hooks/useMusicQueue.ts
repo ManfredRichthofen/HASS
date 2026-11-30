@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useHAConnection, useMediaPlayer, useServiceCall } from 'hass-react'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { entities } from '#/config/dashboard'
 import { DEMO_MODE } from '#/lib/demoMode'
 import { ensureMassFromHomeAssistant } from '#/lib/massAuth'
 import {
@@ -12,6 +13,7 @@ import {
   moveQueueItem,
   moveQueueItemEnd,
   playQueueIndex,
+  resumeQueue,
   setDontStopTheMusic,
   setQueueAutoplay,
   setQueueCrossfade,
@@ -19,7 +21,6 @@ import {
   setQueueShuffle,
 } from '#/lib/massClient'
 import { getMassBaseUrl, isMassConfigured, setDiscoveredMassUrl } from '#/lib/massConfig'
-import { entities } from '#/config/dashboard'
 import {
   massQueueEntityData,
   parseMassCommandResponse,
@@ -30,7 +31,9 @@ import {
   normalizeQueue,
   parseQueueResponse,
   type QueueItem,
+  queueItemImage,
   queueItemsFromHaSummary,
+  queueItemTitle,
 } from '#/lib/musicAssistant'
 
 type EntityRegistryEntry = {
@@ -71,6 +74,8 @@ export type MusicQueueState = {
   playNext: (itemId: string) => Promise<void>
   moveToEnd: (itemId: string) => Promise<void>
   playIndex: (index: number | string) => Promise<void>
+  /** Play: resumes a paused player, and restarts the queue when the player has gone idle. */
+  resume: () => Promise<void>
   setShuffle: (enabled: boolean) => Promise<void>
   setRepeat: (mode: string) => Promise<void>
   /** Endless Mix (autoplay / Don’t stop the music): similar songs when the queue ends. */
@@ -130,6 +135,54 @@ const writeQueueSnapshot = (entityId: string, data: QueueData) => {
     /* storage full or unavailable: the snapshot is only a head start */
   }
 }
+/** Snapshots read once per player, so the same object comes back on every read. */
+const snapshotReads = new Map<string, QueueData | undefined>()
+const cachedQueueSnapshot = (entityId: string) => {
+  if (!snapshotReads.has(entityId)) snapshotReads.set(entityId, readQueueSnapshot(entityId))
+  return snapshotReads.get(entityId)
+}
+
+const sameTitle = (a: string | null | undefined, b: string | null | undefined) =>
+  Boolean(a && b) && a?.trim().toLowerCase() === b?.trim().toLowerCase()
+
+/**
+ * Artwork for what a speaker is playing, taken from a queue this app already loaded (or
+ * last session's saved copy), without fetching anything. Used where the full queue hook
+ * would be too heavy, such as the floating now-playing bar. Only answers when the queue's
+ * current song is the one the speaker reports, so a stale queue can't show the wrong cover.
+ */
+export function useCachedQueueArt(
+  entityIds: Array<string | null | undefined>,
+  playerTitle: string | null | undefined,
+  size = 160,
+): string | null {
+  const queryClient = useQueryClient()
+  const idsKey = entityIds.filter(Boolean).join(',')
+
+  const getSnapshot = useCallback(() => {
+    if (!playerTitle) return null
+    for (const entityId of idsKey ? idsKey.split(',') : []) {
+      const cached = queryClient
+        .getQueriesData<QueueData>({ queryKey: ['music-queue', entityId] })
+        .find(([, data]) => data?.queue?.current_item)?.[1]
+      const data = cached ?? cachedQueueSnapshot(entityId)
+      const current = data?.queue?.current_item
+      if (!current || !sameTitle(queueItemTitle(current), playerTitle)) continue
+      const listItem = data?.items.find((item) => item.queue_item_id === current.queue_item_id)
+      const massUrl = getMassBaseUrl()
+      const art = queueItemImage(current, massUrl, size) ?? queueItemImage(listItem, massUrl, size)
+      if (art) return art
+    }
+    return null
+  }, [idsKey, playerTitle, queryClient, size])
+
+  const subscribe = useCallback(
+    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
+    [queryClient],
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, () => null)
+}
+
 const MASS_QUEUE_FLAG_KEY = 'mass-queue-available'
 
 /** Cache entity_id → unique_id so we don't hit the registry every poll. */
@@ -506,9 +559,7 @@ export function useMusicQueue(
   const [optimistic, setOptimistic] = useState<OptimisticToggles>({})
 
   // Prefer autoplay (v11 / Don’t Stop the Music rename); fall back to the legacy flag only.
-  const serverEndless = Boolean(
-    queue?.autoplay_enabled ?? queue?.dont_stop_the_music_enabled,
-  )
+  const serverEndless = Boolean(queue?.autoplay_enabled ?? queue?.dont_stop_the_music_enabled)
   const serverCrossfade = Boolean(queue?.crossfade_enabled)
   const serverShuffle = Boolean(player.shuffle ?? queue?.shuffle_enabled ?? false)
   const serverRepeat = String(player.repeat ?? queue?.repeat_mode ?? 'off').toLowerCase()
@@ -673,9 +724,7 @@ export function useMusicQueue(
         }
 
         if (!enabled) {
-          throw new Error(
-            'Turn off Endless Mix in Music Assistant, or sign in from Settings',
-          )
+          throw new Error('Turn off Endless Mix in Music Assistant, or sign in from Settings')
         }
 
         const attrs = player.attributes as Record<string, unknown>
@@ -736,7 +785,9 @@ export function useMusicQueue(
           return
         }
 
-        throw new Error('Crossfade needs Music Assistant Queue Actions, or a Music Assistant sign-in')
+        throw new Error(
+          'Crossfade needs Music Assistant Queue Actions, or a Music Assistant sign-in',
+        )
       } catch (e) {
         setOptimistic((prev) => ({ ...prev, crossfade: !enabled }))
         throw e
@@ -853,18 +904,45 @@ export function useMusicQueue(
         await withOptimisticQueue(
           (old) => moveItemToEnd(old, itemId),
           async () => {
-            if (viaMassQueue) {
-              // mass_queue has no move-to-end; nudge down once as a best-effort.
-              await callService('mass_queue', 'move_queue_item_down', {
-                ...massQueueEntityData(entityId),
-                queue_item_id: itemId,
-              })
-            } else {
-              if (!queueId) throw new Error('No active Music Assistant queue')
+            if (!queueId) throw new Error('No active Music Assistant queue')
+            if (massApiConfigured) {
               await moveQueueItemEnd(queueId, itemId)
+            } else {
+              // mass_queue has no move-to-end service, but passes MA's own command through.
+              await callServiceWithResponse('mass_queue', 'send_command', {
+                config_entry_id: entities.massQueueEntryId,
+                command: 'player_queues/move_item_end',
+                data: { queue_id: queueId, queue_item_id: itemId },
+              })
             }
           },
         )
+      },
+      resume: async () => {
+        // Paused players resume with a plain media_play. WiiM speakers drop from paused to
+        // idle about a minute after pausing; HA's media_play then often does nothing, so ask
+        // Music Assistant to resume the queue itself.
+        if (player.isPaused || !queueId) {
+          await player.play()
+          return
+        }
+        try {
+          if (massApiConfigured) {
+            await resumeQueue(queueId)
+          } else if (massQueueAvailable) {
+            await callServiceWithResponse('mass_queue', 'send_command', {
+              config_entry_id: entities.massQueueEntryId,
+              command: 'player_queues/resume',
+              data: { queue_id: queueId },
+            })
+          } else {
+            await player.play()
+            return
+          }
+        } catch {
+          await player.play()
+        }
+        afterMutation()
       },
       playIndex: async (index: number | string) => {
         // Playing an item does not reorder the list locally — just fire and soft-refresh.
@@ -885,6 +963,7 @@ export function useMusicQueue(
     [
       afterMutation,
       callService,
+      callServiceWithResponse,
       configured,
       crossfadeEnabled,
       ensuring,
