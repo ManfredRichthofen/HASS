@@ -1,12 +1,11 @@
-import { useEntityGroup, useServiceCall } from 'hass-react'
+import { useServiceCall } from 'hass-react'
 import { Armchair, Clapperboard, LightbulbOff, type LucideIcon, Sunrise } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { notify } from '#/components/ui/toast'
 import { entities, isRoomLight } from '#/config/dashboard'
 import { useScrollSafePress } from '#/hooks/useScrollSafePress'
 import { cn } from '#/lib/cn'
 import { m, snappy, tap } from '#/lib/motion'
-import { activeSceneId, type LightSnapshot, sceneLightIds } from '#/lib/sceneMatch'
 
 const icons: Record<string, LucideIcon> = {
   daylight: Sunrise,
@@ -19,12 +18,10 @@ type LightScene = (typeof entities.lightScenes)[number]
 
 function SceneCard({
   scene,
-  selected,
   pending,
   onRun,
 }: {
   scene: LightScene
-  selected: boolean
   pending: boolean
   onRun: (scene: LightScene) => void
 }) {
@@ -34,10 +31,8 @@ function SceneCard({
   return (
     <m.button
       type="button"
-      aria-pressed={selected}
       aria-busy={pending}
       disabled={pending}
-      aria-label={scene.label}
       {...press}
       whileTap={tap.medium}
       transition={snappy}
@@ -45,16 +40,10 @@ function SceneCard({
         'flex min-h-16 min-w-0 items-center gap-3 rounded-card border-ui border-border-subtle bg-surface px-4 py-3 text-left shadow-card transition-state',
         'modern:min-h-13 modern:rounded-pill modern:border-transparent modern:py-2',
         'glass:rounded-[1.25rem]',
-        selected && 'border-transparent bg-accent text-on-accent',
         pending && 'opacity-60',
       )}
     >
-      <Icon
-        className={cn(
-          'size-5 shrink-0 modern:size-[18px]',
-          selected ? 'text-on-accent' : 'text-ink-faint',
-        )}
-      />
+      <Icon aria-hidden className="size-5 shrink-0 text-ink-faint modern:size-[18px]" />
       <span
         className={cn(
           'text-display block truncate text-[1.0625rem] leading-tight',
@@ -71,29 +60,12 @@ const offLightIds = (entities.allLightsOff as readonly string[]).filter(isRoomLi
 
 /**
  * Scenes as a grid of cards, all visible without scrolling (Modern: pills).
- * The selected card is whichever scene the lights are actually in right now,
- * so it clears when someone changes a light by hand and agrees across devices.
+ * Each card is a one-shot action, not a toggle: it runs the scene, shows busy
+ * while the commands are in flight, and confirms with a toast.
  */
 export function SceneStrip({ scenes = entities.lightScenes }: { scenes?: readonly LightScene[] }) {
   const { callService } = useServiceCall()
   const [pendingId, setPendingId] = useState<string | null>(null)
-  const watchedIds = useMemo(() => sceneLightIds(scenes, offLightIds), [scenes])
-  const lights = useEntityGroup(watchedIds)
-  const snapshots = useMemo(
-    () =>
-      new Map<string, LightSnapshot>(
-        lights.map((l) => [
-          l.entity_id,
-          {
-            state: l.state,
-            brightness:
-              typeof l.attributes.brightness === 'number' ? l.attributes.brightness : null,
-          },
-        ]),
-      ),
-    [lights],
-  )
-  const activeId = activeSceneId(scenes, snapshots, offLightIds)
 
   const runScene = (scene: LightScene) => {
     setPendingId(scene.id)
@@ -124,13 +96,7 @@ export function SceneStrip({ scenes = entities.lightScenes }: { scenes?: readonl
       )}
     >
       {scenes.map((scene) => (
-        <SceneCard
-          key={scene.id}
-          scene={scene}
-          selected={activeId === scene.id}
-          pending={pendingId === scene.id}
-          onRun={runScene}
-        />
+        <SceneCard key={scene.id} scene={scene} pending={pendingId === scene.id} onRun={runScene} />
       ))}
     </div>
   )

@@ -3,7 +3,8 @@ import { entities } from '#/config/dashboard'
 import { friendlyAppName } from '#/lib/tvApps'
 
 /** Launcher / system screens: the TV is on but nothing is "playing". */
-const HOME_APP = /launcher|home|settings|^android tv$|^google tv$|^tv$|screensaver|ambient/i
+const HOME_APP =
+  /launcher|home|settings|projectivy|^android tv$|^google tv$|^tv$|screensaver|ambient|dream/i
 
 /** Jellyfin clients publish through the Jellyfin integration, never through Cast. */
 const JELLYFIN_CLIENT = /^(jellyfin|wholphin)$/i
@@ -43,8 +44,13 @@ export function useTvNowPlaying() {
   const info = jellyfinId ? jellyfin : castStale ? tv : cast
 
   const livePlaying = info.isPlaying || tv.isPlaying
-  // The TV is explicitly off: a leftover paused session is not "now playing".
-  const pausedStale = tv.isOff && !livePlaying
+  // The TV is on the launcher or screensaver: Cast keeps the last paused session
+  // (e.g. Spotify) alive and re-reports it when the TV wakes, so only real
+  // playback counts there. Music playing behind the launcher still shows.
+  const homeInForeground = foregroundApp != null && HOME_APP.test(foregroundApp)
+  // The TV is explicitly off, or idling on a system screen: a leftover paused
+  // session is not "now playing".
+  const pausedStale = (tv.isOff || homeInForeground) && !livePlaying
   const playing = livePlaying
   const paused = !playing && !pausedStale && (info.isPaused || tv.isPaused)
 
